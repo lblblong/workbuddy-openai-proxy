@@ -479,9 +479,11 @@ export function validateConfig(cfg, defaults = defaultConfig()) {
         fix(`sites.${key}.enabled 必须是布尔值，已回退为 true`);
         site.enabled = true;
       }
-      if (site.seedModels !== undefined && !Array.isArray(site.seedModels)) {
-        fix(`sites.${key}.seedModels 必须是数组，已回退为 []`);
-        site.seedModels = [];
+      for (const field of ['seedModels', 'extraModels']) {
+        if (site[field] !== undefined && !Array.isArray(site[field])) {
+          fix(`sites.${key}.${field} 必须是数组，已回退为 []`);
+          site[field] = [];
+        }
       }
     }
     // 站点全被移除时兜底回默认，避免服务无站点可用

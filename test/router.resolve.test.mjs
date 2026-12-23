@@ -5,7 +5,7 @@
 // 已抽成纯函数 rankSiteCandidates，在文件末尾单独覆盖。
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveTarget, rankSiteCandidates, pickSiteWithAccounts } from '../src/router.mjs';
+import { resolveTarget, rankSiteCandidates, pickSiteWithAccounts, mergeExtraModels } from '../src/router.mjs';
 
 function mkCfg(over = {}) {
   return {
@@ -281,5 +281,36 @@ describe('pickSiteWithAccounts：额度感知改派', () => {
 
   test('空候选返回 null', () => {
     assert.equal(pickSiteWithAccounts([], 'a'), null);
+  });
+});
+
+describe('mergeExtraModels：把 extraModels 追加进目录', () => {
+  test('动态目录里没有的模型会被追加，并带上名称与上下文上限', () => {
+    const base = [{ id: 'hy4flash-free', name: 'Hy4 flash' }];
+    const extra = [{ id: 'hy4flash-dev', name: 'Hy4.1 flash（内测）', credits: 'x0.00', contextWindow: 960000 }];
+    const out = mergeExtraModels(base, extra);
+    assert.deepEqual(out.map((m) => m.id), ['hy4flash-free', 'hy4flash-dev']);
+    assert.equal(out[1].name, 'Hy4.1 flash（内测）');
+    assert.equal(out[1].contextWindow, 960000);
+    assert.equal(base.length, 1, '不修改原数组');
+  });
+
+  test('同 ID 以目录原有条目为准，不重复追加', () => {
+    const base = [{ id: 'hy4flash-dev', name: '上游名' }];
+    const out = mergeExtraModels(base, [{ id: 'hy4flash-dev', name: '配置名' }]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].name, '上游名');
+  });
+
+  test('extra 为空或非法时原样返回', () => {
+    const base = [{ id: 'a' }];
+    assert.equal(mergeExtraModels(base, []), base);
+    assert.equal(mergeExtraModels(base, undefined), base);
+    assert.equal(mergeExtraModels(base, 'bad'), base);
+  });
+
+  test('忽略没有 id 的脏条目', () => {
+    const out = mergeExtraModels([], [{ id: 'ok' }, {}, { name: 'x' }, null]);
+    assert.deepEqual(out.map((m) => m.id), ['ok']);
   });
 });

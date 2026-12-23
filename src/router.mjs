@@ -62,7 +62,27 @@ function expandAlias(cfg, name, depth = 0) {
   return expandAlias(cfg, String(alias), depth + 1);
 }
 
-/** 取站点模型目录（带缓存）。动态接口不可用时回落到站点内置清单（seedModels）。 */
+/**
+ * 把站点配置的 extraModels 合并进目录（同 ID 以目录原有条目为准）。
+ *
+ * 为什么需要：有些模型（如内测的 Hy4.1 flash = `hy4flash-dev`）上游聊天接口
+ * 已经接受，但 CLI 的目录接口 `/console/enterprises/personal/models` 不返回它，
+ * 而目录是 /v1/models 展示与裸模型名选站的唯一来源 → 不合并就既看不到也选不中。
+ * 与 seedModels 的区别：seedModels 只在动态目录不可用时兜底，extraModels 永远追加。
+ */
+export function mergeExtraModels(list, extra) {
+  if (!Array.isArray(extra) || !extra.length) return list;
+  const seen = new Set(list.map((m) => m?.id));
+  const out = [...list];
+  for (const m of extra) {
+    if (!m || !m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    out.push({ ...m });
+  }
+  return out;
+}
+
+/** 取站点模型目录（带缓存）。动态接口不可用时回落到站点内置清单（seedModels），并始终追加 extraModels。 */
 export async function getCatalog(cfg, site, { force = false } = {}) {
   const cached = catalogs.get(site);
   if (!force && cached && Date.now() - cached.at < cached.ttl) return cached;
@@ -74,6 +94,7 @@ export async function getCatalog(cfg, site, { force = false } = {}) {
   }
   const 过滤 = (list) =>
     new Map(list.filter((m) => !isExcluded(cfg, site, m.id)).map((m) => [m.id, m]));
+  const 附加 = Array.isArray(cfg.sites?.[site]?.extraModels) ? cfg.sites[site].extraModels : [];
   /** 目录里带 maxInputTokens 的模型，顺手登记进「上下文上限」表供压缩用。 */
   const 登记上限 = (list) => {
     for (const m of list) {
@@ -81,7 +102,7 @@ export async function getCatalog(cfg, site, { force = false } = {}) {
     }
   };
   try {
-    const list = await fetchModels(cfg, site);
+    const list = mergeExtraModels(await fetchModels(cfg, site), 附加);
     登记上限(list);
     const entry = { at: Date.now(), ttl: TTL_OK, models: 过滤(list), error: null, source: 'upstream' };
     catalogs.set(site, entry);
@@ -95,7 +116,7 @@ export async function getCatalog(cfg, site, { force = false } = {}) {
       return entry;
     }
     // 动态目录不可用（如国际版控制台接口被网关限制）→ 用站点内置清单兜底
-    const seed = cfg.sites[site]?.seedModels || [];
+    const seed = mergeExtraModels(cfg.sites[site]?.seedModels || [], 附加);
     登记上限(seed);
     const models = 过滤(seed.map((m) => ({ ...m, seed: true })));
     const entry = {

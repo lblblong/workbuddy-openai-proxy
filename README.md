@@ -652,6 +652,19 @@ node status.mjs --site intl-cli  # 只看某个站点
 "modelAliases": { "gpt-4.1": "deepseek-v4-pro", "claude": "intl-cli/claude-sonnet-4.6" }
 ```
 
+有些内测模型上游聊天接口已经可用，但 CLI 目录接口不返回它（例如 Hy4.1 flash 的显示名对应真实 ID `hy4flash-dev`）。
+可在 `sites.<站点>.extraModels` 里手动追加（格式同 `seedModels`），它会始终合并进目录，出现在 `/v1/models` 并参与选站：
+
+```json
+"sites": {
+  "cn-cli": {
+    "extraModels": [
+      { "id": "hy4flash-dev", "name": "Hy4.1 flash（内测）", "credits": "x0.00", "contextWindow": 960000, "maxTokens": 64000 }
+    ]
+  }
+}
+```
+
 ---
 
 ## 9. 接口一览
