@@ -1,7 +1,6 @@
 # 本地凭证与个人配置（切勿提交）
 auth.json
 auth.*.json
-config.json
 usage.json
 .login-state.json
 .gh-token
