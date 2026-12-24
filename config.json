@@ -19,19 +19,7 @@
       "billingBase": "https://www.codebuddy.cn",
       "origin": "https://www.codebuddy.cn",
       "userAgent": "CLI/2.63.2 CodeBuddy/2.63.2",
-      "product": "SaaS",
-      "extraModels": [
-        {
-          "id": "hy4flash-dev",
-          "name": "Hy4.1 flash（内测）",
-          "credits": "x0.00",
-          "contextWindow": 960000,
-          "maxTokens": 64000,
-          "supportsImages": true,
-          "supportsToolCall": true,
-          "supportsReasoning": true
-        }
-      ]
+      "product": "SaaS"
     },
     "intl-cli": {
       "label": "国际版 CLI（codebuddy.ai）",
@@ -234,7 +222,5 @@
       "name": "Auto（上游自动路由）"
     }
   ],
-  "modelAliases": {
-    "hy4.1-flash": "cn-cli/hy4flash-dev"
-  }
+  "modelAliases": {}
 }
