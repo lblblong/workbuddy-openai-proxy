@@ -3,6 +3,7 @@
 import { hydrateFromToken } from './auth.mjs';
 import { addAccount } from './pool.mjs';
 import { commonHeaders } from './headers.mjs';
+import { siteClientKind, siteDomain } from './config.mjs';
 
 const jars = new Map(); // site → Map(cookie)
 
@@ -21,13 +22,14 @@ function storeCookies(site, res) {
   }
 }
 
-async function api(cfg, site, method, url, { body, token } = {}) {
+async function api(cfg, site, method, url, { body, token, extraHeaders } = {}) {
   const siteCfg = cfg.sites[site];
   const headers = commonHeaders(siteCfg);
   const jar = jarOf(site);
   if (body) headers['Content-Type'] = 'application/json';
   if (jar.size) headers.Cookie = [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
   if (token) headers.Authorization = 'Bearer ' + token;
+  if (extraHeaders) Object.assign(headers, extraHeaders);
   const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
   storeCookies(site, res);
   const text = await res.text();
@@ -40,11 +42,21 @@ async function api(cfg, site, method, url, { body, token } = {}) {
   return { status: res.status, json, text };
 }
 
+/**
+ * 该站点登录时使用的 platform 参数。
+ * CodeBuddy CLI 用 `CLI`，WorkBuddy 用 `workbuddy`（混用会拿到错误产品/域名的 token）。
+ */
+export function loginPlatformFor(siteCfg) {
+  if (typeof siteCfg?.loginPlatform === 'string' && siteCfg.loginPlatform.trim()) return siteCfg.loginPlatform.trim();
+  return siteClientKind(siteCfg) === 'workbuddy' ? 'workbuddy' : 'CLI';
+}
+
 /** 第一步：申请 state 与授权链接。 */
 export async function startLogin(cfg, site) {
   const siteCfg = cfg.sites[site];
   if (!siteCfg) throw new Error(`未知站点：${site}`);
-  const res = await api(cfg, site, 'POST', siteCfg.apiBase + '/v2/plugin/auth/state?platform=CLI', { body: {} });
+  const platform = encodeURIComponent(loginPlatformFor(siteCfg));
+  const res = await api(cfg, site, 'POST', `${siteCfg.apiBase}/v2/plugin/auth/state?platform=${platform}`, { body: {} });
   if (res.status >= 400 || res.json?.code !== 0 || !res.json?.data?.state) {
     throw new Error(`申请授权状态失败（HTTP ${res.status}）：${res.text.slice(0, 200)}`);
   }
@@ -70,8 +82,10 @@ export async function pollLogin(cfg, site, state, { label = null } = {}) {
     savedAt: new Date().toISOString(),
   };
   try {
+    const domain = siteDomain(siteCfg) || data.domain;
     const acct = await api(cfg, site, 'GET', siteCfg.apiBase + '/v2/plugin/login/account?state=' + encodeURIComponent(state), {
       token: data.accessToken,
+      extraHeaders: domain ? { 'X-Domain': domain } : undefined,
     });
     const a = acct.json?.data;
     if (a) {

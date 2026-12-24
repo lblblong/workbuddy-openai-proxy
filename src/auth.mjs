@@ -224,7 +224,7 @@ export async function refreshToken(cfg, site, accountId = null) {
     const res = await fetch(url, {
       method: 'POST',
       headers: refreshHeaders(siteCfg, a),
-      body: '',
+      body: '{}',
       signal: ac.signal,
     });
     const text = await res.text();

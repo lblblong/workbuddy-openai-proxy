@@ -403,6 +403,12 @@ node login.mjs --site intl-work     # 国际版 WorkBuddy（workbuddy.ai）
 > 登录页面可能存在两道步骤：**账号登录** → **CLI 授权确认**。只完成前者时上游会持续返回
 > `11217: login ing...`，需要在授权页点一次「授权 / 允许」才会下发 token。
 
+> 国际版两个站点按官方客户端形态发请求：`intl-cli` 用 CodeBuddy CLI 身份头，
+> `intl-work` 用 WorkBuddy 身份头（UA / `X-IDE-Type: WorkBuddy` / `X-Private-Data` 等），
+> 登录时分别使用 `platform=CLI` 与 `platform=workbuddy`。若升级前登录过国际版账号且请求报错，
+> 建议删除对应 `auth.<site>.*.json` 后重新登录一次；遇到 `11128` 渠道校验会自动回退
+> `/console/chat/completions` 并在必要时把 system 指令移入首条 user 消息重试。
+
 ### 5.1.1 国际版实测可用模型（`intl-cli`）
 
 国际版的「控制台模型目录」接口在网关侧受限（`403 access_denied` / 偶发 500），

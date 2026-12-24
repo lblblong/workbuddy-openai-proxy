@@ -62,23 +62,37 @@ export function authPathFor(site) {
 }
 
 // 上游站点预设：国内版与国际版协议同构，仅域名 / 身份头不同。
+//
+// client / 版本号 / loginPlatform 用于按产品还原官方客户端的身份头：
+//   - cli：CodeBuddy CLI/IDE，UA = CLI/<cliVersion> CodeBuddy/<cliVersion>
+//   - workbuddy：WorkBuddy，UA = WorkBuddy/<clientVersion> ... CLI/<cliVersion>
+// 登录接口的 platform 参数也不同：CLI 用 CLI，WorkBuddy 用 workbuddy。
+// 这些字段在旧 config.json 里可能缺失，headers/device-login 会按站点域名推断兜底。
 export const SITE_PRESETS = {
   'cn-cli': {
     label: '国内版 CLI（copilot.tencent.com）',
     enabled: true,
+    client: 'cli',
     apiBase: 'https://copilot.tencent.com',
     billingBase: 'https://www.codebuddy.cn',
     origin: 'https://www.codebuddy.cn',
-    userAgent: 'CLI/2.63.2 CodeBuddy/2.63.2',
+    domain: 'www.codebuddy.cn',
+    userAgent: 'CLI/2.191.1 CodeBuddy/2.191.1',
+    cliVersion: '2.191.1',
+    loginPlatform: 'CLI',
     product: 'SaaS',
   },
   'intl-cli': {
     label: '国际版 CLI（codebuddy.ai）',
     enabled: true,
+    client: 'cli',
     apiBase: 'https://www.codebuddy.ai',
     billingBase: 'https://www.codebuddy.ai',
     origin: 'https://www.codebuddy.ai',
-    userAgent: 'CLI/2.63.2 CodeBuddy/2.63.2',
+    domain: 'www.codebuddy.ai',
+    userAgent: 'CLI/2.191.1 CodeBuddy/2.191.1',
+    cliVersion: '2.191.1',
+    loginPlatform: 'CLI',
     product: 'SaaS',
     // 国际版控制台目录接口不稳定（常 500），这里内置一份实测可用清单兜底。
     // 该清单只影响「裸模型名自动选站点」与 /v1/models 展示，不影响实际调用。
@@ -110,10 +124,15 @@ export const SITE_PRESETS = {
   'intl-work': {
     label: '国际版 WorkBuddy（workbuddy.ai）',
     enabled: true,
+    client: 'workbuddy',
     apiBase: 'https://www.workbuddy.ai',
     billingBase: 'https://www.workbuddy.ai',
     origin: 'https://www.workbuddy.ai',
-    userAgent: 'CLI/2.63.2 CodeBuddy/2.63.2',
+    domain: 'www.workbuddy.ai',
+    userAgent: 'WorkBuddy/5.12.5 WorkBuddy/5.12.5 CLI/2.181.0',
+    clientVersion: '5.12.5',
+    cliVersion: '2.181.0',
+    loginPlatform: 'workbuddy',
     product: 'SaaS',
     // 这个站点拉不到动态目录（catalog_source 恒为 seed），所以内置清单就是它的全部目录。
     // 只放 `auto` 会踩两个坑：
@@ -132,6 +151,44 @@ export const SITE_PRESETS = {
     ],
   },
 };
+
+/**
+ * 站点对应的客户端产品类型：`cli`（CodeBuddy CLI/IDE）或 `workbuddy`（WorkBuddy）。
+ * 旧配置没有 client 字段时按域名/标签推断，保证老 config.json 也能拿到正确的身份头。
+ */
+export function siteClientKind(siteOrKey) {
+  const site = typeof siteOrKey === 'string' ? SITE_PRESETS[siteOrKey] || {} : (siteOrKey || {});
+  if (site.client === 'cli' || site.client === 'workbuddy') return site.client;
+  const hay = `${site.apiBase || ''} ${site.origin || ''} ${site.label || ''}`.toLowerCase();
+  if (hay.includes('workbuddy')) return 'workbuddy';
+  return 'cli';
+}
+
+/** 站点的 X-Domain 默认值（凭证里没带 domain 时用）。 */
+export function siteDomain(siteOrKey) {
+  const site = typeof siteOrKey === 'string' ? SITE_PRESETS[siteOrKey] || {} : (siteOrKey || {});
+  if (typeof site.domain === 'string' && site.domain.trim()) return site.domain.trim();
+  const raw = String(site.origin || site.apiBase || '');
+  try {
+    return new URL(raw).host;
+  } catch {
+    return '';
+  }
+}
+
+/** 登录/身份头使用的版本号：从显式配置或 UA 里解析，最后回退到预设默认值。 */
+export function siteVersions(siteOrKey) {
+  const site = typeof siteOrKey === 'string' ? SITE_PRESETS[siteOrKey] || {} : (siteOrKey || {});
+  const rawUa = String(site.userAgent || '');
+  // 旧版默认 UA（2.63.2）视为「未配置版本」，按预设升级到当前官方版本。
+  const ua = rawUa === 'CLI/2.63.2 CodeBuddy/2.63.2' ? '' : rawUa;
+  const kind = siteClientKind(site);
+  const cliFromUa = (ua.match(/CLI\/([\d.]+)/) || [])[1] || '';
+  const workFromUa = (ua.match(/WorkBuddy\/([\d.]+)/) || [])[1] || '';
+  const cliVersion = String(site.cliVersion || cliFromUa || (kind === 'workbuddy' ? '2.181.0' : '2.191.1'));
+  const clientVersion = String(site.clientVersion || workFromUa || '5.12.5');
+  return { kind, cliVersion, clientVersion };
+}
 
 // 默认模型清单（config.json 缺失时的兜底；真实可用清单以 GET /v1/models 实时拉取为准）
 export const DEFAULT_MODELS = [

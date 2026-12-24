@@ -3,8 +3,10 @@
 //   - SSE 读取（带首字节/空闲超时，客户端断开即中止）
 //   - 模型清单（含积分倍率）、额度查询
 import crypto from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { getAuth, ensureToken } from './auth.mjs';
 import { markSuccess, markFailure, isQuotaError, usableCount } from './pool.mjs';
+import { siteClientKind } from './config.mjs';
 import {
   fitMessages,
   estimateMessages,
@@ -16,7 +18,7 @@ import {
   calibrateEstimate,
   parseActualTokens,
 } from './compress.mjs';
-import { chatHeaders, billingHeaders } from './headers.mjs';
+import { chatHeaders, billingHeaders, catalogHeaders, isIntlSite } from './headers.mjs';
 import { warn } from './log.mjs';
 
 /**
@@ -220,6 +222,114 @@ export class UpstreamError extends Error {
   }
 }
 
+/* ---------------- 国际版渠道校验（11128）回退 ---------------- */
+
+const CHANNEL_CODE_RE = /(['"])code\\*\1\s*:\s*\\*(['"]?)(?:11128|11-128)\\*\2(?!\d)/i;
+const CHANNEL_TEXT = ['channel verification', 'official client', 'illegal api invocation from an unapproved channel'];
+
+/**
+ * 识别上游「渠道校验」拒绝：业务码 11128（可能被 JSON 转义成 11-128）且带对应文案。
+ * 两个条件都要满足，避免把普通 11128 或普通 400 误判成渠道问题。
+ */
+export function isChannelCheckError(raw) {
+  const text = typeof raw === 'string' ? raw : String(raw ?? '');
+  if (!CHANNEL_CODE_RE.test(text)) return false;
+  const lower = text.toLowerCase();
+  return text.includes('渠道校验') || CHANNEL_TEXT.some((m) => lower.includes(m));
+}
+
+/** 国际版聊天端点被渠道校验拒绝时，可回退到同一站点的 /console/chat/completions。 */
+export function channelFallbackUrl(siteCfg) {
+  if (!isIntlSite(siteCfg)) return null;
+  const base = String(siteCfg?.apiBase || '').replace(/\/+$/, '');
+  return base ? `${base}/console/chat/completions` : null;
+}
+
+function contentToText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return content === null || content === undefined ? '' : String(content);
+  return content
+    .map((b) => (b && typeof b === 'object' && typeof b.text === 'string' ? b.text : ''))
+    .join('');
+}
+
+function instructionBlocks(contents) {
+  const blocks = [{ type: 'text', text: '<instructions>\n' }];
+  contents.forEach((content, index) => {
+    if (index) blocks.push({ type: 'text', text: '\n\n' });
+    if (typeof content === 'string') blocks.push({ type: 'text', text: content });
+    else if (Array.isArray(content)) blocks.push(...content.map((b) => ({ ...b })));
+    else if (content !== null && content !== undefined) blocks.push({ type: 'text', text: String(content) });
+  });
+  blocks.push({ type: 'text', text: '\n</instructions>' });
+  return blocks;
+}
+
+function prependUserInstructions(message, contents) {
+  const moved = instructionBlocks(contents);
+  const existing = message.content;
+  const updated = { ...message };
+  if (typeof existing === 'string') {
+    if (moved.some((b) => b.type !== 'text')) {
+      updated.content = [...moved, ...(existing ? [{ type: 'text', text: existing }] : [])];
+    } else {
+      const text = moved.map((b) => b.text || '').join('');
+      updated.content = text + (existing ? '\n\n' + existing : '');
+    }
+  } else if (Array.isArray(existing)) {
+    updated.content = [...moved, ...existing.map((b) => (b && typeof b === 'object' ? { ...b } : b))];
+  } else if (existing === null || existing === undefined) {
+    updated.content = moved;
+  } else {
+    updated.content = [...moved, { type: 'text', text: String(existing) }];
+  }
+  return updated;
+}
+
+/**
+ * 渠道校验二次拒绝时，把被拒的 system 指令挪进首条 user 消息（包在 <instructions> 里），
+ * 再保留一条最小 system 兜底。对应 maiphucgiang/codebuddy2api 的 system_as_user_body。
+ */
+export function systemAsUserBody(body) {
+  const messages = body?.messages;
+  if (!Array.isArray(messages) || !messages.length) return body;
+  let index = 0;
+  const leading = [];
+  while (index < messages.length && messages[index] && typeof messages[index] === 'object' && messages[index].role === 'system') {
+    leading.push(messages[index].content);
+    index++;
+  }
+  let laterSystem = false;
+  const rest = messages.slice(index).map((m) => {
+    if (m && typeof m === 'object' && m.role === 'system') {
+      laterSystem = true;
+      return { ...m, role: 'user' };
+    }
+    return m && typeof m === 'object' ? { ...m } : m;
+  });
+  const meaningful = leading.some((c) => contentToText(c).trim());
+  const onlyDefault = leading.length === 1 && contentToText(leading[0]).trim() === 'You are a helpful assistant.';
+  let moved = false;
+  if (meaningful && leading.length && !onlyDefault) {
+    const userIndex = rest.findIndex((m) => m && typeof m === 'object' && m.role === 'user');
+    if (userIndex < 0) rest.unshift({ role: 'user', content: instructionBlocks(leading) });
+    else rest[userIndex] = prependUserInstructions(rest[userIndex], leading);
+    moved = true;
+  }
+  if (!moved && !laterSystem) return body;
+  return { ...body, messages: [{ role: 'system', content: 'You are a helpful assistant.' }, ...rest] };
+}
+
+/** 国际版官方客户端会对聊天 JSON 做 gzip（国内版当前保持明文，避免影响已验证路径）。 */
+function encodeRequestBody(siteCfg, payload, headers) {
+  const raw = JSON.stringify(payload);
+  if (!isIntlSite(siteCfg) || siteCfg.gzip === false) return { headers, body: raw };
+  return {
+    headers: { ...headers, 'Content-Encoding': 'gzip', 'Accept-Encoding': 'identity' },
+    body: gzipSync(Buffer.from(raw, 'utf8'), { level: 6 }),
+  };
+}
+
 /**
  * 发起一次站点聊天请求。
  * 返回：{ ok:true, status, frames:AsyncGenerator<string>, close(), payload } 或
@@ -280,14 +390,19 @@ export async function openChat(cfg, site, body, { signal, exclude = [], accountI
   let 当前payload = payload;
   let 压缩重试次数 = 0;
   const 最大压缩重试 = 3; // 上限未知时要从全量往下爬，多留一次
+  let endpoint = siteCfg.apiBase + '/v2/chat/completions';
+  let channelFallbackUsed = false;
+  let systemAsUserUsed = false;
 
   for (;;) {
     for (let 尝试 = 1; 尝试 <= 最大尝试; 尝试++) {
       try {
-        res = await fetch(siteCfg.apiBase + '/v2/chat/completions', {
+        const headers = chatHeaders(siteCfg, auth);
+        const encoded = encodeRequestBody(siteCfg, 当前payload, headers);
+        res = await fetch(endpoint, {
           method: 'POST',
-          headers: chatHeaders(siteCfg, auth),
-          body: JSON.stringify(当前payload),
+          headers: encoded.headers,
+          body: encoded.body,
           signal: ac.signal,
         });
         最后错误 = null;
@@ -304,9 +419,33 @@ export async function openChat(cfg, site, body, { signal, exclude = [], accountI
     }
     if (!res) break; // 连接失败，交给下面统一抛错
 
+    // 国际版渠道校验（11128）：先回退 /console/chat/completions；仍被拒则把 system 指令挪进 user 再试一次。
+    if (res.status === 400) {
+      const text = await res.text().catch(() => '');
+      res = { status: res.status, _text: text };
+      if (isChannelCheckError(text)) {
+        if (!channelFallbackUsed) {
+          const fb = channelFallbackUrl(siteCfg);
+          if (fb) {
+            endpoint = fb;
+            channelFallbackUsed = true;
+            res = undefined;
+            warn(`[${site}] ${model} 触发渠道校验（11128），切换 /console/chat/completions 端点重试`);
+            continue;
+          }
+        } else if (!systemAsUserUsed) {
+          当前payload = systemAsUserBody(当前payload);
+          systemAsUserUsed = true;
+          res = undefined;
+          warn(`[${site}] ${model} 渠道校验仍未通过，把 system 指令移入首条 user 消息后重试一次`);
+          continue;
+        }
+      }
+    }
+
     // 只在「输入太长」且还有机会压缩时重试
     if (res.status < 400 || 压缩重试次数 >= 最大压缩重试) break;
-    const text = await res.text().catch(() => '');
+    const text = res._text !== undefined ? res._text : await res.text().catch(() => '');
     const 已知上限 = learnedLimit(site, model);
     // 工具定义不参与裁剪，但**要算进体积**：否则「messages 装得下」会被误当成
     // 「整个请求装得下」，预压缩不动作、发出去吃 400，而重试怎么压 messages 都没用。
@@ -567,37 +706,57 @@ function fetchWithTimeout(url, { timeoutMs, ...init } = {}) {
   return p;
 }
 
-/** 拉取站点可用模型清单（含积分倍率）。 */
-export async function fetchModels(cfg, site) {
-  const siteCfg = cfg.sites[site];
-  await ensureToken(cfg, site);
-  const auth = getAuth(site);
-  const timeoutMs = cfg.timeouts?.metaMs ?? 30000;
-  let res, text;
-  try {
-    const r = await fetchWithTimeout(siteCfg.apiBase + '/console/enterprises/personal/models', {
-      timeoutMs,
-      headers: { ...chatHeaders(siteCfg, auth), Accept: 'application/json' },
-    });
-    res = r.res;
-    text = await r.text();
-  } catch (e) {
-    throw new UpstreamError(`[${site}] 模型接口请求失败（${describeFetchFailure(e, timeoutMs)}）`, { status: 504, transport: true, site });
+/**
+ * 解析上游模型目录（兼容 /v3/config、个人模型表、企业模型表几种返回形态）。
+ * - CLI 产品取 name=cli 的 agent 模型列表；
+ * - WorkBuddy 取 tags 含 default 的 agent，其次第一个带模型的 agent。
+ * 参考 maiphucgiang/codebuddy2api 的 select_product_models。
+ */
+export function selectProductModels(data, kind = 'cli') {
+  const models = Array.isArray(data?.models) ? data.models.filter((m) => m && typeof m.id === 'string' && m.id.trim()) : [];
+  if (!models.length) return [];
+  const byId = new Map();
+  const byName = new Map();
+  const byAlias = new Map();
+  for (const m of models) {
+    byId.set(m.id, m);
+    if (typeof m.name === 'string' && m.name.trim()) byName.set(m.name, m);
+    if (Array.isArray(m.aliases)) {
+      for (const alias of m.aliases) {
+        if (typeof alias === 'string' && alias.trim()) byAlias.set(alias, m);
+      }
+    }
   }
-  if (res.status !== 200) throw new UpstreamError(`[${site}] 模型接口 HTTP ${res.status}：${text.slice(0, 200)}`, { status: res.status, site });
-  let json;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    throw new UpstreamError(`[${site}] 模型接口返回无法解析（HTTP ${res.status}）`, { status: 502, site });
+  let picked = models;
+  const agents = Array.isArray(data?.agents) ? data.agents : [];
+  let agent = null;
+  if (kind === 'workbuddy') {
+    agent = agents.find((a) => Array.isArray(a?.tags) && a.tags.includes('default'))
+      || agents.find((a) => Array.isArray(a?.models) && a.models.length)
+      || agents.find((a) => a?.name === 'cli');
+  } else {
+    agent = agents.find((a) => a?.name === 'cli');
   }
-  if (json.code !== 0) throw new UpstreamError(`[${site}] 模型接口 code=${json.code}：${String(json.msg || '').slice(0, 200)}`, { status: 502, site });
-  const models = json.data?.models || [];
-  const agents = json.data?.agents || [];
-  const cli = agents.find((a) => a.name === 'cli');
-  const cliIds = cli?.models?.length ? new Set(cli.models) : null;
-  return models
-    .filter((m) => !m.disabled && (!cliIds || cliIds.has(m.id)))
+  if (agent && Array.isArray(agent.models) && agent.models.length) {
+    const ids = new Set();
+    for (const ref of agent.models) {
+      let keys = [];
+      if (typeof ref === 'string') keys = [ref];
+      else if (ref && typeof ref === 'object') keys = [ref.id, ref.name].filter((k) => typeof k === 'string');
+      let found = null;
+      for (const key of keys) {
+        found = byId.get(key) || byName.get(key) || byAlias.get(key);
+        if (found) break;
+      }
+      if (found) ids.add(found.id);
+    }
+    if (ids.size) picked = models.filter((m) => ids.has(m.id));
+  }
+  const available = Array.isArray(data?.availableModels) && data.availableModels.length
+    ? new Set(data.availableModels.filter((v) => typeof v === 'string'))
+    : null;
+  return picked
+    .filter((m) => !m.disabled && (!available || available.has(m.id)))
     .map((m) => ({
       id: m.id,
       name: m.name || m.id,
@@ -608,6 +767,61 @@ export async function fetchModels(cfg, site) {
       supportsToolCall: Boolean(m.supportsToolCall),
       supportsReasoning: Boolean(m.supportsReasoning),
     }));
+}
+
+function catalogUrls(siteCfg, auth) {
+  const api = String(siteCfg.apiBase || '').replace(/\/+$/, '');
+  const bill = String(siteCfg.billingBase || siteCfg.apiBase || '').replace(/\/+$/, '');
+  const ent = String(auth?.enterpriseId || auth?.enterprise_id || '').trim();
+  const scope = encodeURIComponent(ent || 'personal');
+  return [...new Set([
+    `${api}/console/enterprises/personal/models`,
+    `${bill}/v2/enterprises/personal/models`,
+    `${api}/v3/config`,
+    `${api}/console/enterprises/${scope}/models`,
+  ])];
+}
+
+/** 拉取站点可用模型清单（含积分倍率）。动态目录失败时按多个官方端点依次兜底。 */
+export async function fetchModels(cfg, site) {
+  const siteCfg = cfg.sites[site];
+  await ensureToken(cfg, site);
+  const auth = getAuth(site);
+  const timeoutMs = cfg.timeouts?.metaMs ?? 30000;
+  const headers = catalogHeaders(siteCfg, auth);
+  let lastErr = null;
+  let emptyResult = null;
+  for (const url of catalogUrls(siteCfg, auth)) {
+    let res, text;
+    try {
+      const r = await fetchWithTimeout(url, { timeoutMs, headers });
+      res = r.res;
+      text = await r.text();
+    } catch (e) {
+      // 连接失败/超时是网络层问题，继续试其他端点只会成倍放大等待时间。
+      throw new UpstreamError(`[${site}] 模型接口请求失败（${describeFetchFailure(e, timeoutMs)}）`, { status: 504, transport: true, site });
+    }
+    if (res.status !== 200) {
+      lastErr = new UpstreamError(`[${site}] 模型接口 HTTP ${res.status}：${text.slice(0, 200)}`, { status: res.status, site });
+      continue;
+    }
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      lastErr = new UpstreamError(`[${site}] 模型接口返回无法解析（HTTP ${res.status}）`, { status: 502, site });
+      continue;
+    }
+    if (json.code !== 0) {
+      lastErr = new UpstreamError(`[${site}] 模型接口 code=${json.code}：${String(json.msg || '').slice(0, 200)}`, { status: 502, site });
+      continue;
+    }
+    const list = selectProductModels(json.data, siteClientKind(siteCfg));
+    if (list.length) return list;
+    emptyResult = list;
+  }
+  if (emptyResult) return emptyResult;
+  throw lastErr || new UpstreamError(`[${site}] 模型接口不可用`, { status: 502, site });
 }
 
 /**

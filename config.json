@@ -18,8 +18,12 @@
       "apiBase": "https://copilot.tencent.com",
       "billingBase": "https://www.codebuddy.cn",
       "origin": "https://www.codebuddy.cn",
-      "userAgent": "CLI/2.63.2 CodeBuddy/2.63.2",
-      "product": "SaaS"
+      "userAgent": "CLI/2.191.1 CodeBuddy/2.191.1",
+      "product": "SaaS",
+      "client": "cli",
+      "domain": "www.codebuddy.cn",
+      "cliVersion": "2.191.1",
+      "loginPlatform": "CLI"
     },
     "intl-cli": {
       "label": "国际版 CLI（codebuddy.ai）",
@@ -27,7 +31,7 @@
       "apiBase": "https://www.codebuddy.ai",
       "billingBase": "https://www.codebuddy.ai",
       "origin": "https://www.codebuddy.ai",
-      "userAgent": "CLI/2.63.2 CodeBuddy/2.63.2",
+      "userAgent": "CLI/2.191.1 CodeBuddy/2.191.1",
       "product": "SaaS",
       "seedModels": [
         {
@@ -118,7 +122,11 @@
           "id": "hy3",
           "name": "Hy3"
         }
-      ]
+      ],
+      "client": "cli",
+      "domain": "www.codebuddy.ai",
+      "cliVersion": "2.191.1",
+      "loginPlatform": "CLI"
     },
     "intl-work": {
       "label": "国际版 WorkBuddy（workbuddy.ai）",
@@ -126,7 +134,7 @@
       "apiBase": "https://www.workbuddy.ai",
       "billingBase": "https://www.workbuddy.ai",
       "origin": "https://www.workbuddy.ai",
-      "userAgent": "CLI/2.63.2 CodeBuddy/2.63.2",
+      "userAgent": "WorkBuddy/5.12.5 WorkBuddy/5.12.5 CLI/2.181.0",
       "product": "SaaS",
       "seedModels": [
         {
@@ -158,7 +166,12 @@
           "name": "GLM-5.3-Flash",
           "contextWindow": 1048576
         }
-      ]
+      ],
+      "client": "workbuddy",
+      "domain": "www.workbuddy.ai",
+      "clientVersion": "5.12.5",
+      "cliVersion": "2.181.0",
+      "loginPlatform": "workbuddy"
     }
   },
   "modelRoutes": {},
