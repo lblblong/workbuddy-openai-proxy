@@ -196,6 +196,12 @@
     "maxAccountsPerRequest": 3,
     "switchSiteOnExhausted": true
   },
+  "checkin": {
+    "enabled": true,
+    "site": "cn-cli",
+    "time": "08:05",
+    "retryMinutes": 30
+  },
   "rateLimit": {
     "enabled": true,
     "windowMs": 10000,

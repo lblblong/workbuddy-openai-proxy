@@ -17,6 +17,7 @@ import { getCatalog, mergedModels, parseMultiplier } from './router.mjs';
 import { openChat, queryCredit, classifyFrame, upstreamErrorMessage, supportsCreditQuery } from './upstream.mjs';
 import { startLogin, pollLogin } from './device-login.mjs';
 import { usageSnapshot, resetUsage, flushUsage, recordBalance } from './usage.mjs';
+import { runCheckin, checkinSnapshot } from './checkin.mjs';
 import { recentLogs } from './log.mjs';
 import { sendJson } from './util.mjs';
 
@@ -339,6 +340,29 @@ export async function handleConsoleApi(ctx) {
       return sendJson(res, 500, { error: e.message });
     }
     return sendJson(res, 200, { ok: true, site, remaining: 0 });
+  }
+
+  // ---- 每日自动签到 ----
+  if (p === '/checkin' && method === 'GET') {
+    const snap = checkinSnapshot();
+    return sendJson(res, 200, {
+      config: cfg.checkin || {},
+      last_success_date: snap.lastSuccessDate || null,
+      last_attempt_at: snap.lastAttemptAt ? new Date(snap.lastAttemptAt).toISOString() : null,
+      last_run: snap.lastRun || null,
+    });
+  }
+  if ((p === '/checkin/run' || p === '/checkin') && method === 'POST') {
+    try {
+      const body = ctx.body || {};
+      const r = await runCheckin(cfg, {
+        site: String(body.site || cfg.checkin?.site || 'cn-cli'),
+        accountId: body.account_id ? String(body.account_id) : null,
+      });
+      return sendJson(res, 200, r);
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
   }
 
   // ---- 服务控制 ----

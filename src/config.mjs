@@ -192,6 +192,13 @@ export function defaultConfig() {
       // 本站点账号全耗尽时，是否降级到备用站点（该站点也有这个模型时）
       switchSiteOnExhausted: true,
     },
+    // 每日自动签到：调用上游签到接口领取每日积分（仅国内版账号支持，国际版跳过）
+    checkin: {
+      enabled: true,
+      site: 'cn-cli',
+      time: '08:05', // 每天本地时间 HH:mm，到点后若今天还没签就自动执行
+      retryMinutes: 30, // 失败（或没有可用账号）后多久重试
+    },
     // 限流：服务只绑 127.0.0.1，所以要挡的不是远程攻击，而是
     //   1) 客户端 bug 导致的失控重试循环
     //   2) 重端点被反复触发（/console/api/probe 一次最多 60 次上游调用）
@@ -499,6 +506,29 @@ export function validateConfig(cfg, defaults = defaultConfig()) {
     if (fallback) {
       fix(`defaultSite "${cfg.defaultSite}" 不存在或已禁用，已改用 "${fallback}"`);
       cfg.defaultSite = fallback;
+    }
+  }
+
+  // ---- 每日自动签到 ----
+  if (!isPlainObject(cfg.checkin)) {
+    fix('checkin 必须是对象，已回退为默认值');
+    cfg.checkin = structuredClone(defaults.checkin);
+  } else {
+    if (typeof cfg.checkin.enabled !== 'boolean') {
+      fix(`checkin.enabled 必须是布尔值，已回退为 ${defaults.checkin.enabled}`);
+      cfg.checkin.enabled = defaults.checkin.enabled;
+    }
+    if (!isStr(cfg.checkin.site) || !cfg.sites[cfg.checkin.site]) {
+      fix(`checkin.site 指向不存在的站点（当前 ${JSON.stringify(cfg.checkin.site)}），已回退为 ${defaults.checkin.site}`);
+      cfg.checkin.site = defaults.checkin.site;
+    }
+    if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(String(cfg.checkin.time || ''))) {
+      fix(`checkin.time 必须是 HH:mm（当前 ${JSON.stringify(cfg.checkin.time)}），已回退为 ${defaults.checkin.time}`);
+      cfg.checkin.time = defaults.checkin.time;
+    }
+    if (!Number.isInteger(cfg.checkin.retryMinutes) || cfg.checkin.retryMinutes <= 0) {
+      fix(`checkin.retryMinutes 必须是正整数（当前 ${JSON.stringify(cfg.checkin.retryMinutes)}），已回退为 ${defaults.checkin.retryMinutes}`);
+      cfg.checkin.retryMinutes = defaults.checkin.retryMinutes;
     }
   }
 

@@ -148,6 +148,7 @@ node login.mjs --site cn-cli --no-open
   一套服务同时代理、按模型自动路由；两边额度互不通用，各自登录。
 - **账号池**：同一站点可放多个账号，额度耗尽或请求失败自动换号（见 §5.2）。
 - **上下文压缩**：超长会话自动裁剪，不再直接吃上游 400（见 §6）。
+- **每日自动签到**：内置签到调度，每天定时调用上游签到接口领取每日积分（见 §5.5）。
 - **能力**：流式 / 非流式、完整工具调用（tool_calls 流式聚合、多轮回灌）、
   `developer` 角色与 `tool_choice` 归一、accessToken 临期自动刷新、剩余积分与**积分倍率**查询、
   模型白/黑名单过滤、上游连接级重试与站点自动降级。
@@ -533,6 +534,37 @@ node status.mjs --site intl-cli  # 只看某个站点
 ```json
 { "id": "hy3", "site": "cn-cli", "credits": "x0.00 credits", "credits_multiplier": 0 }
 ```
+
+### 5.5 每日自动签到
+
+服务进程内置签到调度：每天到点后，如果今天还没签到，会自动调用上游签到接口领取每日积分（默认 +100）。
+接口口径感谢社区项目 [Maquer/workbuddy-checkin](https://github.com/Maquer/workbuddy-checkin) 的整理，本项目用 Node 重写并复用了自己的号池与 token 刷新。
+
+- 只支持**国内版账号**（`cn-cli`）；国际版账号自动跳过
+- 幂等：先查状态，今日已签到就跳过，不会重复领取
+- 签到成功后若余额恢复 > 0，会自动解除号池里的「额度耗尽」标记，不用等 6 小时重试
+- 签到结果记录在项目目录的 `checkin.json`（已加入 `.gitignore`）
+
+配置（`config.json`）：
+
+```json
+"checkin": {
+  "enabled": true,
+  "site": "cn-cli",
+  "time": "08:05",       // 每天本地时间 HH:mm
+  "retryMinutes": 30     // 失败/没签到时多久重试一次
+}
+```
+
+手动执行与查看：
+
+```bash
+node checkin.mjs            # 立即签到（全部启用的 cn-cli 账号）
+node checkin.mjs --status   # 只查询今日签到状态
+```
+
+控制台接口：`GET /console/api/checkin` 查看上次结果，`POST /console/api/checkin/run` 立即签到。
+服务启动时如果已经过了设定时间且今天没签，会立刻补签。
 
 ---
 

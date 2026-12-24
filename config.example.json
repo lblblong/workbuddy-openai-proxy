@@ -56,6 +56,12 @@
     }
   },
   "modelRoutes": {},
+  "checkin": {
+    "enabled": true,
+    "site": "cn-cli",
+    "time": "08:05",
+    "retryMinutes": 30
+  },
   "modelAliases": {
     "claude": "intl-cli/claude-sonnet-4.6",
     "fast": "hy3"

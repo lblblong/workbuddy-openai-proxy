@@ -2,6 +2,7 @@
 auth.json
 auth.*.json
 usage.json
+checkin.json
 .login-state.json
 .gh-token
 # DeepSeek 官方站点凭证（token 明文，切勿提交）

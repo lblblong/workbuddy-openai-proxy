@@ -16,6 +16,7 @@ import { queryCredit, supportsCreditQuery } from './src/upstream.mjs';
 import { handleConsoleApi } from './src/console-api.mjs';
 import { flushUsage } from './src/usage.mjs';
 import { flushPool } from './src/pool.mjs';
+import { startCheckinScheduler } from './src/checkin.mjs';
 import { createRateLimiter } from './src/ratelimit.mjs';
 import { readJsonBody, sendJson, sendError } from './src/util.mjs';
 import { log, warn, error } from './src/log.mjs';
@@ -440,6 +441,7 @@ server.listen(cfg.port, cfg.host, () => {
   }
   log('  未登录的站点可在控制台「账号登录」里点一下，或运行：node login.mjs --site <站点名>');
   log(`  OpenAI 客户端：Base URL = http://${cfg.host}:${cfg.port}/v1`);
+  startCheckinScheduler(cfg);
 });
 
 process.on('SIGINT', () => {
