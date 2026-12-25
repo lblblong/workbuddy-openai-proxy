@@ -398,6 +398,7 @@ export async function mergedModels(cfg) {
         if (mult < cur.bestMult || (mult === cur.bestMult && s === cfg.defaultSite)) {
           cur.best = s;
           cur.bestMult = mult;
+          cur.info = m; // 目录信息（倍率/上下文/输出上限）必须跟着最优站点走
         }
       }
     }
