@@ -374,6 +374,22 @@ models:
 **设置 → 模型 → 添加自定义模型**，Base URL 填 `http://127.0.0.1:8788/v1`（或 `http://127.0.0.1:8788`，两种都兼容），
 API Key 与模型 ID 同上。
 
+### 4.3 OpenCode
+
+仓库自带 [`opencode.example.jsonc`](opencode.example.jsonc)，里面是配置好的 `workbuddy` 供应商（指向 `http://127.0.0.1:8788/v1`）和整理好的模型清单（含 `(Free)` 免费标注、`intl-work/` 国际版模型）。
+
+1. 复制配置：
+   - 全新配置：复制为 `~/.config/opencode/opencode.jsonc`（Windows 为 `%USERPROFILE%\.config\opencode\opencode.jsonc`）
+   - 已有配置：只把文件里的 `providers.workbuddy` 整块合并进现有配置的 `providers`
+2. 设置本地密钥（值取自 `config.json` 的 `apiKey`）：
+   ```bash
+   export WORKBUDDY_API_KEY=sk-wb-你的apiKey
+   ```
+   写进 `~/.zshrc` / `~/.bashrc` 即可长期生效。
+3. 重启 OpenCode 或新开会话。
+
+模型 key 说明：裸模型名走代理自动路由；`intl-work/<模型ID>` 显式走国际版 WorkBuddy；名字带 `(Free)` 表示当前 x0.00 不扣积分。
+
 ---
 
 ## 5. 多站点（国内版 + 国际版）
